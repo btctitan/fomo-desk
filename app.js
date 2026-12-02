@@ -75,7 +75,7 @@ function home(){
   <div class="ranges">${['LIVE','1H','4H','1D','1W','ALL'].map(r=>`<button data-r="${r}" class="${r===range?'on':''}">${r}</button>`).join('')}</div>
   <div class="screen"><div class="tl"><i class="dot"></i>${S.screen?'Last frame '+hhmm(S.screen.t):'No frame yet'}</div><div class="tr">Idle</div><span>Live screen is not published in hosting B</span></div>
   <div class="lastorder">${holder}</div>
-  <div class="sec"><h2>Bots · 5 running</h2></div><div class="carousel">${BOTS.map(botCard).join('')}</div>
+  <div class="sec"><h2>Bots · ${BOTS.filter(b=>((S.bots||{})[b[0]]||{}).running!==false).length} running</h2></div><div class="carousel">${BOTS.map(botCard).join('')}</div>
   <div class="sec"><h2>Activity</h2><button data-go="activity">See all</button></div><div class="rows">${actRows(5)}</div>`;
 }
 function bots(){
