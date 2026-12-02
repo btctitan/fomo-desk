@@ -1,28 +1,63 @@
-/* app.js - Grok Bot desk app (static, GitHub Pages). Data files in data/ are AES-256-GCM ciphertext; the key comes
-   only from the URL fragment (#k=...), is kept in localStorage and never sent to any server. Read-only view. */
+/* app.js - Grok Bot desk app (static, GitHub Pages). Data files in data/ are AES-256-GCM ciphertext.
+   The AES key is derived with PBKDF2-HMAC-SHA256 from a passphrase the user types (never sent to any server)
+   and the public salt in data/kdf.json. The derived CryptoKey is kept in IndexedDB (non-extractable). */
 (function(){
 'use strict';
-const KEY_NAME='fomo_desk_key', POLL_MS=15000, STALE_MS=20*60*1000;
+const POLL_MS=15000, STALE_MS=20*60*1000, IDB_NAME='fomo-desk', IDB_STORE='keys';
 const $=s=>document.querySelector(s), view=$('#view'), offline=$('#offline');
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
-let S=null,A=null,C=null,tab='home',range='LIVE',lastGood=null,retryAt=0,failing=false,key=null,odoPrev='';
+let S=null,A=null,C=null,tab='home',range='LIVE',lastGood=null,retryAt=0,failing=false,cryptoKey=null,pollers=[],odoPrev='';
 
-/* ---------- key ---------- */
 function b64u(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
-(function takeKey(){
-  const m=/[#&]k=([A-Za-z0-9_-]+)/.exec(location.hash);
-  if(m){try{localStorage.setItem(KEY_NAME,m[1])}catch(_){}history.replaceState(null,'',location.pathname+location.search)}
-  try{key=localStorage.getItem(KEY_NAME)}catch(_){}
-})();
-let cryptoKey=null;
-async function getKey(){ if(!cryptoKey) cryptoKey=await crypto.subtle.importKey('raw',b64u(key),'AES-GCM',false,['decrypt']); return cryptoKey }
-async function load(name){
+
+/* ---------- IndexedDB (non-extractable CryptoKey) ---------- */
+function idb(){
+  return new Promise((res,rej)=>{
+    const r=indexedDB.open(IDB_NAME,1);
+    r.onupgradeneeded=()=>r.result.createObjectStore(IDB_STORE);
+    r.onsuccess=()=>res(r.result);
+    r.onerror=()=>rej(r.error);
+  });
+}
+async function saveKey(k){
+  try{
+    const db=await idb();
+    await new Promise((res,rej)=>{const t=db.transaction(IDB_STORE,'readwrite');t.objectStore(IDB_STORE).put(k,'aes');t.oncomplete=()=>res();t.onerror=()=>rej(t.error);});
+  }catch(_){}
+}
+async function loadStoredKey(){
+  try{
+    const db=await idb();
+    return await new Promise((res,rej)=>{const t=db.transaction(IDB_STORE,'readonly');const q=t.objectStore(IDB_STORE).get('aes');q.onsuccess=()=>res(q.result||null);q.onerror=()=>rej(q.error);});
+  }catch(_){return null}
+}
+async function forgetKey(){
+  cryptoKey=null; S=A=C=null;
+  try{
+    const db=await idb();
+    await new Promise((res,rej)=>{const t=db.transaction(IDB_STORE,'readwrite');t.objectStore(IDB_STORE).delete('aes');t.oncomplete=()=>res();t.onerror=()=>rej(t.error);});
+  }catch(_){}
+}
+
+async function fetchKdf(){
+  const r=await fetch('data/kdf.json?t='+Date.now(),{cache:'no-store'});
+  if(!r.ok) throw new Error('kdf '+r.status);
+  return r.json();
+}
+async function deriveFromPass(pass, kdf){
+  const mat=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']);
+  return crypto.subtle.deriveKey(
+    {name:'PBKDF2',salt:b64u(kdf.salt),iterations:kdf.iter,hash:'SHA-256'},
+    mat,{name:'AES-GCM',length:256},false,['decrypt']);
+}
+async function decryptBlob(name, key){
   const r=await fetch('data/'+name+'.json?t='+Date.now(),{cache:'no-store'});
   if(!r.ok) throw new Error(name+' '+r.status);
   const j=await r.json();
-  const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64u(j.iv)},await getKey(),b64u(j.ct));
+  const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:b64u(j.iv)},key,b64u(j.ct));
   return JSON.parse(new TextDecoder().decode(pt));
 }
+async function load(name){ return decryptBlob(name, cryptoKey); }
 
 /* ---------- format ---------- */
 const usd=(v,d=2)=>v==null?'—':'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
@@ -93,12 +128,41 @@ function account(){
   <div class="rows" style="margin-top:12px"><div class="kv"><span>Cash</span><span>${usd(S.cash)}</span></div><div class="kv"><span>FOMO handle</span><span>${esc(S.fomoHandle||'—')}</span></div><div class="kv"><span>Pushes</span><span>${esc(S.pushStatus||'Telegram only')}</span></div></div>
   ${S.profileUrl?`<a class="btn" href="${esc(S.profileUrl)}" target="_blank" rel="noopener">Your FOMO profile</a>`:''}
   ${S.signupUrl?`<button class="btn" id="invite" data-url="${esc(S.signupUrl)}">Invite a friend</button>`:''}
+  <button class="btn" id="lock">Verrouiller</button>
   ${groups.filter(g=>g[2]).map(g=>`<div class="group"><i style="background:${g[1]}"></i>${g[0]}</div><div class="rows">${Object.entries(g[2]).map(([k,v])=>`<div class="kv"><span class="mono">${esc(k)}</span><span class="mono">${esc(v)}</span></div>`).join('')}</div>`).join('')}
   <div class="note">Settings shown are the spec defaults; sliders arrive with the live desk.</div>
   <div class="note">Last update ${S.updatedAt?hhmm(S.updatedAt):'—'}</div>`;
 }
-function skeleton(){ view.innerHTML='<div class="skel" style="height:52px;margin-top:0"></div><div class="skel" style="height:66px;width:60%;margin-top:14px"></div><div class="skel" style="height:190px;margin-top:14px"></div><div class="skel" style="aspect-ratio:16/9;margin-top:14px;border-radius:22px"></div>'; }
-function locked(msg){ view.innerHTML=`<div class="locked"><h1>Grok Bot</h1><p>${msg}</p></div>`; }
+function skeleton(){ document.body.classList.remove('locked'); view.innerHTML='<div class="skel" style="height:52px;margin-top:0"></div><div class="skel" style="height:66px;width:60%;margin-top:14px"></div><div class="skel" style="height:190px;margin-top:14px"></div><div class="skel" style="aspect-ratio:16/9;margin-top:14px;border-radius:22px"></div>'; }
+function showUnlock(err){
+  stopPoll(); document.body.classList.add('locked');
+  view.innerHTML=`<form class="unlock" id="unlock" autocomplete="off">
+    <h1>Grok Bot</h1>
+    <p>Entrez le mot de passe du desk.</p>
+    <label for="pw">Mot de passe</label>
+    <input id="pw" name="password" type="password" autocomplete="current-password" inputmode="text" required>
+    <button class="go" type="submit" id="go">Ouvrir</button>
+    <div class="err" id="uerr" role="alert">${err?esc(err):''}</div>
+  </form>`;
+  const form=$('#unlock'), go=$('#go'), inp=$('#pw'), uerr=$('#uerr');
+  if(inp) inp.focus();
+  form.addEventListener('submit', async ev=>{
+    ev.preventDefault();
+    const pass=inp.value; inp.value='';
+    go.disabled=true; uerr.textContent='';
+    try{
+      const kdf=await fetchKdf();
+      const k=await deriveFromPass(pass,kdf);
+      await decryptBlob('state',k);
+      cryptoKey=k; await saveKey(k);
+      document.body.classList.remove('locked');
+      skeleton(); startPoll();
+    }catch(_){
+      uerr.textContent='Mot de passe incorrect';
+      go.disabled=false; inp.focus();
+    }
+  });
+}
 
 function drawChart(){
   const cv=$('#cv'); if(!cv||!C) return;
@@ -109,6 +173,7 @@ function drawChart(){
 }
 function render(){
   if(!S){skeleton();return}
+  document.body.classList.remove('locked');
   view.innerHTML={home,bots,activity,account}[tab]();
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
   if(tab==='home'){rollDigits();drawChart()}
@@ -119,8 +184,9 @@ view.addEventListener('click',e=>{
   const inv=e.target.closest('#invite'); if(inv){const u=inv.dataset.url;
     if(navigator.share) navigator.share({url:u,title:'FOMO'}).catch(()=>{});
     else navigator.clipboard.writeText(u).then(()=>{inv.textContent='Link copied'});}
+  if(e.target.closest('#lock')){forgetKey().then(()=>showUnlock());}
 });
-$('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;tab=b.dataset.tab;render();scrollTo(0,0)});
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||document.body.classList.contains('locked'))return;tab=b.dataset.tab;render();scrollTo(0,0)});
 addEventListener('resize',()=>{if(tab==='home')drawChart()});
 
 /* ---------- polling ---------- */
@@ -136,10 +202,23 @@ async function tick(){
     const [s,a,c]=await Promise.all([load('state'),load('activity'),load('chart')]);
     S=s;A=a;C=c;failing=false;lastGood=Date.now();
     const keep=scrollY; render(); scrollTo(0,keep);
-  }catch(err){ failing=true; if(!S) locked('Cannot read the data yet. Retrying…'); }
+  }catch(err){ failing=true; if(!S) skeleton(); }
   retryAt=Date.now()+POLL_MS; banner();
 }
-if(!key){ locked('Open your private link once on this phone (the one ending in #k=…). The key stays on this device.'); }
-else { skeleton(); tick(); setInterval(tick,POLL_MS); setInterval(banner,1000); }
+function startPoll(){
+  stopPoll(); tick();
+  pollers=[setInterval(tick,POLL_MS),setInterval(banner,1000)];
+}
+function stopPoll(){ pollers.forEach(clearInterval); pollers=[]; offline.hidden=true; }
+
+(async function boot(){
+  const stored=await loadStoredKey();
+  if(stored){
+    cryptoKey=stored;
+    try{ await decryptBlob('state',cryptoKey); skeleton(); startPoll(); return; }
+    catch(_){ await forgetKey(); }
+  }
+  showUnlock();
+})();
 if('serviceWorker' in navigator) addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 })();
