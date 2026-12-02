@@ -134,3 +134,5 @@ body.locked .tabs{display:none}
 #toast{position:fixed;left:50%;bottom:calc(80px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--c2);color:#fff;padding:10px 16px;border-radius:999px;font-size:13px;opacity:0;transition:opacity 200ms;pointer-events:none;z-index:60}#toast.show{opacity:1}
 input[type=range]:disabled{cursor:default}
 @media (prefers-reduced-motion:reduce){.screen .buf{transition:none}.beam{display:none}.disc i{animation:none;opacity:1}}
+
+.lim{display:flex;justify-content:space-between;font:11px var(--mono);color:var(--t3);margin-top:2px}

@@ -214,7 +214,8 @@ function settingRow(g,k,v){
   }
   const shown=v==null?'—':typeof v==='boolean'?(v?'on':'off'):String(v);
   const nm=NAMES[key]||k, ex=typeof v==='number'?(key.endsWith('stop_pct')?'-'+v+'%':v):v;
-  return `<div class="set"><div class="sk"><span class="mono">${esc(k)}</span><b class="mono">${esc(shown)}</b></div>${ctl}<div class="tgl">${cmd(tg('set',{name:nm,value:ex==null?'…':ex}))}</div></div>`;
+  const lim=Array.isArray(rg)&&rg.length===2&&typeof rg[0]==='number'?`<div class="lim"><span>${rg[0]}</span><span>min · max</span><span>${rg[1]}</span></div>`:(Array.isArray(rg)?`<div class="lim"><span>${esc(rg.join(' · '))}</span></div>`:'');
+  return `<div class="set"><div class="sk"><span class="mono">${esc(k)}</span><b class="mono">${esc(shown)}</b></div>${ctl}${lim}<div class="tgl">${cmd(tg('set',{name:nm,value:ex==null?'…':ex}))}</div></div>`;
 }
 function account(){
   const ac=(D&&D.account)||{}, st=ac.settings||{};
