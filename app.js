@@ -88,9 +88,10 @@ const screenCard=(()=>{
     el.querySelector('.tr').innerHTML=lane?`<span style="color:${BOTC[lane.bot]||'#fff'}">${esc(BOTN[lane.bot]||lane.bot)} · ${esc(lane.action)}</span>`:'Idle';
     el.querySelector('.none').textContent=t?'':(meta.omitted?'Screen not published: '+meta.omitted:'No frame yet');
   }
-  return {el,set,labels,src:()=>imgs[front].src};
+  return {el,set,labels,src:()=>imgs[front].src,img:()=>imgs[front]};
 })();
 screenCard.el.addEventListener('click',()=>openFull());
+if(window.DeskFloor) DeskFloor.el().querySelector('.fstage').addEventListener('click',()=>openFull());
 function screenMint(){return (S&&S.lane&&S.lane.mint)||(S&&S.lastOrder&&S.lastOrder.mint)||null}
 function openFull(){
   if(!S||!S.screen||!S.screen.t) return;
@@ -170,11 +171,11 @@ function home(){
   const running=BOTS.filter(b=>((S.bots||{})[b[0]]||{}).running!==false).length;
   return `<div class="nav"><button class="avatar" data-go="account" aria-label="Account"><i>${esc((S.fomoHandle||'G')[0].toUpperCase())}</i></button><button class="brand" data-go="bots">Grok Bot <span>›</span></button><div class="navr"><button class="iconbtn" id="searchBtn" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg></button><button class="iconbtn bell" data-go="activity" aria-label="Activity"><svg viewBox="0 0 24 24"><path d="M6 17h12l-1.5-2V11a4.5 4.5 0 0 0-9 0v4zM10 20h4"/></svg>${dot?'<b class="bdot"></b>':''}</button></div></div>
   ${searchOpen?searchBox():''}
+  <div id="floorSlot"></div>
   <div class="bal"><div class="odo" id="odo">${odo(usd(S.balance))}</div>${paperPill()}</div>
   <div class="sub"><span class="${p>=0?'up':'dn'}">${pct(p)}</span><span>today</span>${mult!=null?`<span class="pill mult">${mult.toFixed(2)}×</span>`:''}</div>
   <div class="chartwrap"><canvas id="cv"></canvas><div class="empty" id="chartEmpty" hidden>Waiting for the first trade</div></div>
   <div class="ranges">${['LIVE','1H','4H','1D','1W','ALL'].map(r=>`<button data-r="${r}" class="${r===range?'on':''}">${r}</button>`).join('')}</div>
-  <div id="screenSlot"></div>
   ${orderLine(S.lastOrder)}
   <div class="sec"><h2>Bots · ${running} running</h2></div><div class="carousel">${BOTS.map(botCard).join('')}</div>
   <div class="sec"><h2>Activity</h2><button data-go="activity">See all</button></div>
@@ -288,7 +289,7 @@ function render(){
   else if(sub&&sub.type==='audit') view.innerHTML=auditScreen(sub.mint);
   else view.innerHTML={home,bots,activity,account}[tab]();
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab&&!sub));
-  if(!sub&&tab==='home'){const slot=$('#screenSlot');slot.replaceWith(screenCard.el);screenCard.labels();rollDigits();drawChart();
+  if(!sub&&tab==='home'){const slot=$('#floorSlot');if(window.DeskFloor){DeskFloor.update(S,D,screenCard.img);slot.replaceWith(DeskFloor.el());DeskFloor.attached();}screenCard.labels();rollDigits();drawChart();
     if(searchOpen){const q=$('#q');if(q){q.focus();q.setSelectionRange(q.value.length,q.value.length)}}}
   if(sub&&sub.type==='coin'){const c=coin(sub.mint),cc=$('#cc');if(c&&cc)FomoChart.candles(cc,{candles:c.candles,exit:c.exit_price})}
   scrollTo(0,y);
@@ -339,6 +340,7 @@ async function tick(){
     const changed=!S||s.updatedAt!==S.updatedAt;
     S=s;C=c;A=a;D=d;SCR=scr;failing=false;
     if(scr) screenCard.set(scr);
+    if(window.DeskFloor) DeskFloor.update(S,D,screenCard.img);
     if(changed&&!searchOpen) render();
   }catch(err){failing=true;if(!S)skeleton();}
   retryAt=Date.now()+POLL_MS; banner();
